@@ -1,0 +1,6 @@
+/build/
+/profiler_output/
+__pycache__/
+*.o
+*.so
+*.bin
