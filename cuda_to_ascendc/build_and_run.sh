@@ -5,10 +5,16 @@ ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 TARGET="${1:-all}"
 ACTION="${2:-run}"
 case "$TARGET" in
-  all|vector_affine|reduce_sum|fused_affine_relu|row_softmax) ;;
-  *) echo "Usage: bash build_and_run.sh [all|vector_affine|reduce_sum|fused_affine_relu|row_softmax] [run|build-only]" >&2; exit 2 ;;
+  all|vector_affine|reduce_sum|fused_affine_relu|row_softmax|online_softmax|fused_rmsnorm|rope|matmul_bias|flash_prefill|paged_decode) ;;
+  *) echo "Usage: bash build_and_run.sh [all|vector_affine|reduce_sum|fused_affine_relu|row_softmax|online_softmax|fused_rmsnorm|rope|matmul_bias|flash_prefill|paged_decode] [run|build-only|profile]" >&2; exit 2 ;;
 esac
-case "$ACTION" in run|build-only) ;; *) echo "Second argument must be run or build-only" >&2; exit 2 ;; esac
+case "$ACTION" in
+  run|build-only) ;;
+  profile) if [[ "$TARGET" != fused_rmsnorm && "$TARGET" != matmul_bias ]]; then
+      echo "profile requires fused_rmsnorm or matmul_bias" >&2; exit 2
+    fi ;;
+  *) echo "Second argument must be run, build-only or profile" >&2; exit 2 ;;
+esac
 if (( $# > 2 )); then echo "Too many arguments" >&2; exit 2; fi
 
 # 优先使用 JupyterLab 镜像已有的环境；不安装或更改 CANN。
@@ -59,4 +65,16 @@ if [[ "$TARGET" == all ]]; then
     (cd "$BUILD_DIR" && ctest --output-on-failure -j 1)
 else
     "$BUILD_DIR/$TARGET"
+    if [[ "$ACTION" == profile && "$TARGET" == matmul_bias ]]; then
+        mkdir -p "$ROOT_DIR/profiler_output"
+        RUN_DIR="$(mktemp -d "$ROOT_DIR/profiler_output/matmul_XXXXXX")"
+        echo "L2 Cache reports: $RUN_DIR"
+        for order in row grouped; do
+            mkdir -p "$RUN_DIR/$order"
+            msprof --ai-core=on --aic-metrics=L2Cache --output="$RUN_DIR/$order" \
+                "$BUILD_DIR/matmul_bias" --profile "$order"
+        done
+    elif [[ "$ACTION" == profile ]]; then
+        python3 "$ROOT_DIR/06_fused_rmsnorm/profile_hbm.py"
+    fi
 fi
